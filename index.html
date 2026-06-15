@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="Gastos">
 <title>Control de Gastos</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;}
 :root{
@@ -95,6 +96,8 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:-apple-
 .section-card{background:var(--surface);border-radius:var(--radius);border:1px solid var(--border);overflow:hidden;}
 .section-card-header{padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;}
 .section-card-title{font-size:13px;font-weight:700;color:var(--text2);letter-spacing:.5px;text-transform:uppercase;}
+.excel-export-btn{display:flex;align-items:center;gap:6px;padding:6px 13px;border-radius:var(--radius-sm);background:var(--surface2);border:1px solid var(--border2);color:var(--text2);font-size:12px;font-weight:600;cursor:pointer;transition:all .15s;font-family:inherit;}
+.excel-export-btn:hover{background:#1d6b3e22;border-color:#1d6b3e55;color:#22c75e;}
 .mov-list{display:flex;flex-direction:column;}
 .mov-item{padding:14px 20px;display:flex;align-items:center;gap:14px;cursor:pointer;transition:background .12s;border-bottom:1px solid var(--border);}
 .mov-item:last-child{border-bottom:none;}
@@ -369,6 +372,10 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:-apple-
           <div class="section-card">
             <div class="section-card-header">
               <div class="section-card-title">Movimientos</div>
+              <button class="excel-export-btn" onclick="exportarExcel()" title="Descargar Excel">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" width="15" height="15" stroke-width="2.2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/><line x1="12" y1="12" x2="12" y2="18"/></svg>
+                Exportar Excel
+              </button>
             </div>
             <div class="mov-list" id="mov-list"></div>
           </div>
@@ -1684,6 +1691,61 @@ function updateSavedViewBtn(){
     document.getElementById('saved-period-btn').style.display='block';
   }
 }
+
+// ── EXPORTAR EXCEL ────────────────────────────────────────────────
+function exportarExcel(){
+  const movs=getMovimientosForPeriod(currentPeriod,customFrom,customTo);
+  if(movs.length===0){showToast('No hay movimientos en este periodo');return;}
+
+  // Build data rows
+  const rows=movs.map(m=>{
+    const cat=getCatById(m.categoryId);
+    const tipoLabel=m.type==='income'?'Ingreso':'Egreso';
+    const monto=m.type==='income'?m.amount:-m.amount;
+    const recurLabels={once:'No',weekly:'Semanal',biweekly:'Quincenal',monthly:'Mensual',custom:'Cada '+m.recurDays+'d'};
+    return{
+      'Fecha':m.date,
+      'Tipo':tipoLabel,
+      'Concepto':m.concept,
+      'Categoría':cat.emoji+' '+cat.name,
+      'Monto (MXN)':monto,
+      'Recurrencia':recurLabels[m.recur]||'No',
+      'Notas':m.notes||''
+    };
+  });
+
+  // Summary rows at the bottom
+  let totalInc=0,totalExp=0;
+  for(const m of movs){if(m.type==='income')totalInc+=m.amount;else totalExp+=m.amount;}
+  const[rs,re]=getPeriodRange(currentPeriod,customFrom,customTo);
+  const periodStr=fmtDate(rs)+' – '+fmtDate(re);
+
+  const wb=XLSX.utils.book_new();
+  const ws=XLSX.utils.json_to_sheet(rows,{header:['Fecha','Tipo','Concepto','Categoría','Monto (MXN)','Recurrencia','Notas']});
+
+  // Column widths
+  ws['!cols']=[{wch:12},{wch:8},{wch:30},{wch:22},{wch:14},{wch:12},{wch:40}];
+
+  // Append summary block below data
+  const lastRow=rows.length+2; // 1-indexed header + data rows + 1 blank
+  XLSX.utils.sheet_add_aoa(ws,[
+    [],
+    ['Periodo',periodStr],
+    ['Total ingresos',totalInc],
+    ['Total egresos',totalExp],
+    ['Balance neto',totalInc-totalExp]
+  ],{origin:{r:lastRow,c:0}});
+
+  XLSX.utils.book_append_sheet(wb,ws,'Movimientos');
+
+  // Generate filename from period
+  const periodNames={fortnight:'quincena',month:'mes',historic:'historico',custom:'personalizado'};
+  const periodSlug=periodNames[currentPeriod]||currentPeriod;
+  const today=fmt(new Date());
+  XLSX.writeFile(wb,`gastos_${periodSlug}_${today}.xlsx`);
+  showToast('Excel descargado ✓');
+}
+
 
 // CONFIRM
 function showConfirm(title,msg,cb){
